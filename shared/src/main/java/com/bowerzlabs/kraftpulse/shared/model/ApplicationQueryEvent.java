@@ -33,6 +33,7 @@ import java.time.Instant;
  */
 public record ApplicationQueryEvent(
         String id,
+        String requestId,
         String traceId,
         String spanId,
         String parentSpanId,
@@ -48,6 +49,7 @@ public record ApplicationQueryEvent(
         String repositoryClass,
         String repositoryMethod,
         long durationMs,
+        long durationNanos,
         long rowsReturned,
         long affectedRows,
         String transactionId,
@@ -81,6 +83,7 @@ public record ApplicationQueryEvent(
      */
     public static ApplicationQueryEvent create(
             String id,
+            String requestId,
             String traceId,
             String spanId,
             String parentSpanId,
@@ -96,6 +99,7 @@ public record ApplicationQueryEvent(
             String repositoryClass,
             String repositoryMethod,
             long durationMs,
+            long durationNanos,
             long rowsReturned,
             long affectedRows,
             String transactionId,
@@ -105,9 +109,9 @@ public record ApplicationQueryEvent(
             String errorMessage
     ) {
         return new ApplicationQueryEvent(
-                id, traceId, spanId, parentSpanId, applicationName, databaseType,
+                id, requestId, traceId, spanId, parentSpanId, applicationName, databaseType,
                 databaseName, host, port, dbUser, rawQuery, normalizedQuery, operationType,
-                repositoryClass, repositoryMethod, durationMs, rowsReturned, affectedRows,
+                repositoryClass, repositoryMethod, durationMs, durationNanos, rowsReturned, affectedRows,
                 transactionId, isSlow, isNPlusOneSuspect, errorType, errorMessage,
                 Instant.now()
         );
