@@ -13,4 +13,7 @@ public interface TraceProvider {
     void endTrace(TraceContext context);
 
     void endSpan(TraceContext context);
+
+    void setRequestIdentifier(String requestId);
+
 }
