@@ -2,6 +2,8 @@ rootProject.name = "kraftpulse"
 
 include("shared")
 include("core")
-include("ui")
+include("kraftpulse-ui")
 include("springboot")
-include("storage")
+include("sqlite")
+include("sql-sniffer")
+include("springboot-jpa-demo")
