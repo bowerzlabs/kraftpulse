@@ -134,7 +134,7 @@ class SqliteEventStoreTest {
     void saveRequestIsNotImplementedYet() {
         try (SqliteEventStore store = new SqliteEventStore(
                 new StorageSettings.Sqlite(
-                        tempDir.resolve("save.db").toString()))) {
+                        tempDir.resolve("saveOutbound.db").toString()))) {
 
             assertThrows(
                     UnsupportedOperationException.class,

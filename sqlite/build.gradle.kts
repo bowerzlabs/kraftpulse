@@ -5,8 +5,7 @@ plugins {
     `maven-publish`
 }
 
-group = "com.bowerzlabs.kraftpulse"
-version = "0.1.0"
+//group = "com.bowerzlabs.kraftpulse"
 
 repositories {
     mavenCentral()
@@ -35,9 +34,6 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-kotlin {
-    jvmToolchain(17)
-}
 
 java {
     withSourcesJar()

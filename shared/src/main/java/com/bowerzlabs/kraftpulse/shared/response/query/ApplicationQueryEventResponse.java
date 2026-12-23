@@ -4,6 +4,7 @@ import com.bowerzlabs.kraftpulse.shared.model.ApplicationQueryEvent;
 
 import java.time.Instant;
 
+
 /**
  * Detailed DTO representation of an {@link ApplicationQueryEvent} for API and dashboard responses.
  */

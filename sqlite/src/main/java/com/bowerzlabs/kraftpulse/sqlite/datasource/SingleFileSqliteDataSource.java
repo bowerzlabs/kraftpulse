@@ -13,13 +13,23 @@ public class SingleFileSqliteDataSource implements DataSource {
     private final String jdbcUrl;
 
     public SingleFileSqliteDataSource(String filePath) {
-        String cleanPath = (filePath != null && !filePath.isBlank()) ? filePath : "./kraftpulse-data.db";
+        if (filePath == null || filePath.isBlank()) {
+            throw new IllegalArgumentException("KraftPulse SQLite file path is null or blank");
+        }
+        String cleanPath = filePath.startsWith("jdbc:sqlite:")
+                ? filePath.substring("jdbc:sqlite:".length())
+                : filePath;
 
-        if (cleanPath.startsWith("jdbc:sqlite:")) {
-            cleanPath = cleanPath.substring("jdbc:sqlite:".length());
+        // Create parent dirs, otherwise SQLite fails if ./data/ doesn't exist
+        java.nio.file.Path p = java.nio.file.Path.of(cleanPath).toAbsolutePath().normalize();
+        try {
+            if (p.getParent() != null) java.nio.file.Files.createDirectories(p.getParent());
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("Cannot create directory for " + p, e);
         }
 
-        this.jdbcUrl = "jdbc:sqlite:" + cleanPath;
+        this.jdbcUrl = "jdbc:sqlite:" + p;
+        org.slf4j.LoggerFactory.getLogger(getClass()).info("KraftPulse SQLite URL = {}", jdbcUrl);
     }
 
     @Override

@@ -1,73 +1,83 @@
-
 package com.bowerzlabs.kraftpulse.shared.enrichment;
 
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.stream.Collectors;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
-public final class NPlusOneDetector {
+/**
+ * Tracks, per request: how many queries ran, how long they took in total, and which
+ * SELECT statements repeated enough times to look like an N+1.
+ * Module: sql-sniffer
+ */
+public class NPlusOneDetector {
+
+    /** Safety valve so a missing finish() call can never leak memory. */
+    private static final int MAX_TRACKED_REQUESTS = 5_000;
+
+    /** Result for one finished request. repeatedQueries: normalized SQL -> executions. */
+    public record RequestSummary(int queryCount, long totalQueryMs, Map<String, Integer> repeatedQueries) {
+
+        public static final RequestSummary EMPTY = new RequestSummary(0, 0L, Map.of());
+
+        public boolean hasNPlusOne() {
+            return !repeatedQueries.isEmpty();
+        }
+    }
+
+    private static final class RequestStats {
+        final AtomicInteger queryCount = new AtomicInteger();
+        final AtomicLong totalMs = new AtomicLong();
+        final ConcurrentMap<String, AtomicInteger> selects = new ConcurrentHashMap<>();
+    }
 
     private final int threshold;
-
-    public NPlusOneDetector() {
-        this(5);
-    }
+    private final ConcurrentMap<String, RequestStats> byRequest = new ConcurrentHashMap<>();
 
     public NPlusOneDetector(int threshold) {
-        if (threshold < 2) {
-            throw new IllegalArgumentException(
-                    "Threshold must be at least 2"
-            );
-        }
-
-        this.threshold = threshold;
+        this.threshold = Math.max(2, threshold);
     }
 
-//    public List<NPlusOneWarning> detect(
-//            List<QueryEvent> queriesInTrace
-//    ) {
-//        if (queriesInTrace == null || queriesInTrace.isEmpty()) {
-//            return List.of();
-//        }
-//
-//        Map<String, List<QueryEvent>> groups = queriesInTrace.stream()
-//                .filter(Objects::nonNull)
-//                .filter(query -> query.normalizedSql() != null)
-//                .filter(query -> !query.normalizedSql().isBlank())
-//                .collect(Collectors.groupingBy(
-//                        QueryEvent::normalizedSql,
-//                        LinkedHashMap::new,
-//                        Collectors.toList()
-//                ));
-//
-//        return groups.entrySet().stream()
-//                .filter(entry -> entry.getValue().size() >= threshold)
-//                .map(entry -> toWarning(
-//                        entry.getKey(),
-//                        entry.getValue()
-//                ))
-//                .toList();
-//    }
-//
-//    private NPlusOneWarning toWarning(
-//            String normalizedSql,
-//            List<QueryEvent> occurrences
-//    ) {
-//        QueryEvent first = occurrences.get(0);
-//
-//        long totalDurationMs = occurrences.stream()
-//                .mapToLong(QueryEvent::durationMs)
-//                .sum();
-//
-//        return new NPlusOneWarning(
-//                first.repositoryClass(),
-//                first.repositoryMethod(),
-//                normalizedSql,
-//                occurrences.size(),
-//                totalDurationMs
-//        );
-//    }
+    /**
+     * Records one executed statement.
+     *
+     * @return true once this SELECT has run at least {@code threshold} times in the request
+     */
+    public boolean record(String requestId, String normalizedSql, String operationType, long elapsedMs) {
+        if (requestId == null) {
+            return false;
+        }
+        if (byRequest.size() > MAX_TRACKED_REQUESTS) {
+            byRequest.clear();
+        }
+        RequestStats stats = byRequest.computeIfAbsent(requestId, k -> new RequestStats());
+        stats.queryCount.incrementAndGet();
+        stats.totalMs.addAndGet(Math.max(0, elapsedMs));
 
+        if (normalizedSql == null || !"SELECT".equals(operationType)) {
+            return false;
+        }
+        int count = stats.selects.computeIfAbsent(normalizedSql, k -> new AtomicInteger()).incrementAndGet();
+        return count >= threshold;
+    }
+
+    /** Call when the request ends. Releases the request's memory. */
+    public RequestSummary finish(String requestId) {
+        if (requestId == null) {
+            return RequestSummary.EMPTY;
+        }
+        RequestStats stats = byRequest.remove(requestId);
+        if (stats == null) {
+            return RequestSummary.EMPTY;
+        }
+        Map<String, Integer> repeated = new LinkedHashMap<>();
+        stats.selects.forEach((sql, count) -> {
+            if (count.get() >= threshold) {
+                repeated.put(sql, count.get());
+            }
+        });
+        return new RequestSummary(stats.queryCount.get(), stats.totalMs.get(), repeated);
+    }
 }
