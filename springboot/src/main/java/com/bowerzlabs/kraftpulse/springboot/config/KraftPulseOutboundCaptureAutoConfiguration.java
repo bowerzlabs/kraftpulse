@@ -32,6 +32,7 @@ public class KraftPulseOutboundCaptureAutoConfiguration {
         return new OutboundContextResolver(traceProvider.getIfAvailable());
     }
 
+
     @Bean
     @ConditionalOnMissingBean
     public OutboundCallRecorder kraftPulseOutboundCallRecorder(
@@ -43,7 +44,6 @@ public class KraftPulseOutboundCaptureAutoConfiguration {
 
     // Only clients built from Spring Boot's auto-configured builders are instrumented.
     // A plain `new RestTemplate()` or `RestClient.create()` is NOT captured.
-
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(RestTemplateCustomizer.class)
     static class RestTemplateCapture {
@@ -77,4 +77,5 @@ public class KraftPulseOutboundCaptureAutoConfiguration {
             };
         }
     }
+
 }
