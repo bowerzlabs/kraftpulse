@@ -1,187 +1,375 @@
 <script lang="ts">
     import { onMount } from 'svelte'
-    import { getOverview, getAppDetails, type OverviewResponse, type ApplicationDetails } from '../api/kraftpulse'
-    import AppBrand from '../components/AppBrand.svelte'
+    import { LayoutGrid, Monitor, Gauge, Globe, Database, AlertTriangle, ChevronDown, Cpu, Layers } from 'lucide-svelte'
+    import { getDashboardMetrics, type DashboardMetrics, type RangeKey } from '../api/kraftpulse'
+    import ChartCard from '../components/ChartCard.svelte'
+    import BarChart from '../components/BarChart.svelte'
+    import AreaChart from '../components/AreaChart.svelte'
+    import ListCard from '../components/ListCard.svelte'
+    import BackToSite from '../components/BackToSite.svelte'
+    import ResourceCard from '../components/ResourceCard.svelte'
+    import CacheCard from '../components/CacheCard.svelte'
+    import { chart } from '../api/theme'
+    import { apiBase } from '../api/paths'
 
-    let overview: OverviewResponse | null = null
-    let application: ApplicationDetails | null = null
-    let loading = true
+    const RANGES: RangeKey[] = ['1h', '6h', '24h', '7d', '14d', '30d']
+    const REFRESH_MS = 15000
+
+    const { neutral: GRAY, amber: AMBER, red: RED, orange: ORANGE, green: GREEN } = chart
+
+    let range: RangeKey = '6h'
+    let tz: 'local' | 'utc' = 'local'
+    let clock: '12h' | '24h' = '12h'
+    let metrics: DashboardMetrics | null = null
     let error: string | null = null
+    let loading = true
+    let seq = 0
 
-    onMount(async () => {
+    // Modules: the default instance plus one entry per started KraftPulse module
+    type ModuleInfo = { name: string; basePackage: string }
+    let modules: ModuleInfo[] = []
+    let currentModule = 'default'
+
+    // Optional feature: if this fails, the dashboard still works on the default module
+    async function loadModules() {
         try {
-            [overview, application] = await Promise.all([
-                getOverview(),
-                getAppDetails()
-            ])
-        } catch (e) {
-            console.error("Dashboard fetch exception: ", e)
-            error = e instanceof Error ? e.message : 'Failed to load telemetry overview'
-        } finally {
-            loading = false
+            const res = await fetch(`${apiBase}/modules`)
+            if (!res.ok) return
+            const data = await res.json()
+            modules = data.modules ?? []
+            currentModule = data.current
+        } catch { /* ignore */ }
+    }
+
+    async function switchModule(name: string) {
+        if (name === currentModule) return
+        try {
+            const res = await fetch(`${apiBase}/modules/select?module=${encodeURIComponent(name)}`)
+            if (!res.ok) throw new Error()
+            location.reload() // every page re-reads with the new cookie, and the #/route is kept
+        } catch {
+            error = 'Could not switch module'
         }
+    }
+
+    // Latest request wins, so a slow response for an old range can't overwrite a newer one
+    async function load() {
+        const mine = ++seq
+        try {
+            const next = await getDashboardMetrics(range)
+            if (mine === seq) { metrics = next; error = null }
+        } catch (e) {
+            if (mine === seq) error = e instanceof Error ? e.message : 'Failed to load metrics'
+        } finally {
+            if (mine === seq) loading = false
+        }
+    }
+
+    $: if (range) load()
+
+    onMount(() => {
+        loadModules()
+        const timer = setInterval(() => { if (document.visibilityState === 'visible') load() }, REFRESH_MS)
+        return () => clearInterval(timer)
     })
 
-    function formatDate(value: string | null | undefined): string {
-        if (!value) return '-'
-        return new Date(value).toLocaleTimeString()
+    const compactFmt = new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 })
+    const compact = (n: number) => compactFmt.format(n)
+    const sum = (rows: any[], key: string) => rows.reduce((a, r) => a + (Number(r[key]) || 0), 0)
+    const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(2)}s` : `${n.toFixed(2)}ms`)
+
+    const ago = (iso: string | null) => {
+        if (!iso) return '-'
+        const s = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 1000))
+        if (s < 60) return `${s}s`
+        if (s < 3600) return `${Math.floor(s / 60)}m`
+        if (s < 86400) return `${Math.floor(s / 3600)}h`
+        return `${Math.floor(s / 86400)}d`
     }
+    const enc = encodeURIComponent
+    const exceptionHref = (e: { refId: string | null }) => (e.refId ? `#/exceptions/${enc(e.refId)}` : '#/exceptions')
+    const methodCls = (m: string) =>
+        m === 'DELETE' ? 'bg-red-950/70 text-red-400'
+        : m === 'POST' ? 'bg-blue-950/70 text-blue-400'
+        : m === 'PUT' || m === 'PATCH' ? 'bg-amber-950/70 text-amber-400'
+        : 'bg-emerald-950/70 text-brand-text'
+
+    $: fmtTs = (iso: string) =>
+        new Intl.DateTimeFormat('en-US', {
+            month: 'short', day: '2-digit', year: 'numeric',
+            hour: '2-digit', minute: '2-digit', second: '2-digit',
+            hour12: clock === '12h', timeZone: tz === 'utc' ? 'UTC' : undefined
+        }).format(new Date(iso))
+
+    $: m = metrics
+    $: reqOk = m ? sum(m.requests, 'ok') : 0
+    $: req4 = m ? sum(m.requests, 'clientError') : 0
+    $: req5 = m ? sum(m.requests, 'serverError') : 0
+    $: excHandled = m ? sum(m.exceptions, 'handled') : 0
+    $: excUnhandled = m ? sum(m.exceptions, 'unhandled') : 0
+    $: excTotal = excHandled + excUnhandled
+    $: jobsProcessed = m ? sum(m.jobs, 'processed') : 0
+    $: jobsFailed = m ? sum(m.jobs, 'failed') : 0
+    $: jobsReleased = m ? sum(m.jobs, 'released') : 0
+
+    const selectCls = 'kp-input appearance-none pr-8'
 </script>
 
-<div class="p-4 sm:p-6 md:p-8 space-y-6 sm:space-y-8 max-w-[1600px] mx-auto w-full">
+<div class="min-h-full bg-bg-main text-text-main">
+    <!-- Toolbar -->
+    <div class="sticky top-0 z-10 flex min-h-[53px] flex-wrap items-center justify-between gap-3 border-b border-border-subtle bg-bg-chrome/95 px-5 py-2 backdrop-blur">
+        <div class="flex items-center gap-3">
+            <BackToSite />
+            <span class="h-4 w-px bg-border-subtle" aria-hidden="true"></span>
+            <h1 class="text-[15px] font-medium text-text-strong">Dashboard</h1>
+        </div>
 
-    <!-- Top Server Status Bar using AppBrand -->
-    <div class="rounded-xl border border-gray-800/80 bg-[#0E131F]/90 shadow-xl backdrop-blur overflow-hidden">
-            <AppBrand {application} loading={loading} error={error} />
-
-           {#if overview}
-                        <div class="flex items-center gap-4 sm:gap-8 text-xs font-mono flex-wrap px-6 pb-4 lg:pb-0">
-                            <div>
-                                <span class="text-gray-500 block text-[10px] uppercase tracking-wider">Requests (1h)</span>
-                                <span class="text-white text-sm font-semibold">{overview.totalRequestsLastHour}</span>
-                            </div>
-                            <div class="h-8 w-[1px] bg-gray-800 hidden sm:block"></div>
-                            <div>
-                                <span class="text-gray-500 block text-[10px] uppercase tracking-wider">Avg Latency</span>
-                                <span class="text-white text-sm font-semibold">{overview.averageResponseTimeMs.toFixed(1)} ms</span>
-                            </div>
-                            <div class="h-8 w-[1px] bg-gray-800 hidden sm:block"></div>
-                            <div>
-                                <span class="text-gray-500 block text-[10px] uppercase tracking-wider">Error Rate</span>
-                                <span class={`text-sm font-semibold ${overview.errorRatePercent > 0 ? 'text-red-400' : 'text-emerald-400'}`}>
-                                    {overview.errorRatePercent.toFixed(2)}%
-                                </span>
-                            </div>
-                            <div class="h-8 w-[1px] bg-gray-800 hidden sm:block"></div>
-                            <div>
-                                <span class="text-gray-500 block text-[10px] uppercase tracking-wider">Heap Free</span>
-                                <span class="text-emerald-400 text-sm font-semibold">{application?.freeMemoryMb ?? 0} MB</span>
-                            </div>
-                        </div>
-                    {/if}
+        <div class="flex flex-wrap items-center gap-2">
+            {#if modules.length > 1}
+                <div class="relative">
+                    <select
+                        value={currentModule}
+                        on:change={(e) => switchModule(e.currentTarget.value)}
+                        class={selectCls}
+                        aria-label="Module"
+                    >
+                        {#each modules as mod}
+                            <option value={mod.name} title={mod.basePackage}>{mod.name}</option>
+                        {/each}
+                    </select>
+                    <ChevronDown class="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-text-muted" />
+                </div>
+            {/if}
+            <div class="flex rounded-sm border border-border-strong bg-bg-surface p-0.5" role="group" aria-label="Time range">
+                {#each RANGES as r}
+                    <button
+                        on:click={() => (range = r)}
+                        aria-pressed={range === r}
+                        class="h-8 rounded-sm px-3 text-sm font-semibold uppercase transition-colors {range === r ? 'bg-brand-primary text-text-strong' : 'text-text-muted hover:text-text-strong'}"
+                    >{r}</button>
+                {/each}
+            </div>
+            <div class="relative">
+                <select bind:value={tz} class={selectCls} aria-label="Time zone">
+                    <option value="local">Local</option>
+                    <option value="utc">UTC</option>
+                </select>
+                <ChevronDown class="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-text-muted" />
+            </div>
+            <div class="relative">
+                <select bind:value={clock} class={selectCls} aria-label="Clock format">
+                    <option value="12h">12h</option>
+                    <option value="24h">24h</option>
+                </select>
+                <ChevronDown class="pointer-events-none absolute right-2 top-2.5 h-4 w-4 text-text-muted" />
+            </div>
+        </div>
     </div>
 
-    {#if loading}
-        <div class="flex flex-col items-center justify-center py-24 space-y-3">
-            <div class="w-8 h-8 border-2 border-emerald-500/20 border-t-emerald-500 rounded-full animate-spin"></div>
-            <p class="text-xs font-mono text-gray-500">Retrieving application telemetry...</p>
-        </div>
-    {:else if error}
-        <div class="rounded-xl border border-red-900/50 bg-red-950/20 p-6 text-red-300">
-            <h3 class="font-semibold text-red-400 text-lg">Failed to sync with KraftPulse</h3>
-            <p class="mt-1 text-sm text-red-300/80">{error}</p>
-        </div>
-    {:else if overview}
-
-        <!-- Top Metrics Cards -->
-        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div class="rounded-xl border border-gray-800/80 bg-[#0E131F] p-5 shadow-lg">
-                <p class="text-xs font-medium text-gray-400">Total Throughput (24h)</p>
-                <p class="mt-2 text-3xl font-bold text-white font-mono">{overview.totalRequestsLast24h}</p>
-                <span class="mt-2 inline-block text-[11px] text-gray-500">Recorded across active sessions</span>
+    <div class="mx-auto w-full max-w-[1600px] space-y-10 px-5 py-10 sm:px-8">
+        {#if error && !m}
+            <div class="rounded-sm border border-red-900/60 bg-red-950/20 p-6 text-red-300">
+                <h3 class="text-lg font-semibold text-red-400">Can't reach the KraftPulse agent</h3>
+                <p class="mt-1 text-sm text-red-300/80">{error}. Check that the application is running, then reload.</p>
             </div>
-
-            <div class="rounded-xl border border-gray-800/80 bg-[#0E131F] p-5 shadow-lg">
-                <p class="text-xs font-medium text-gray-400">Avg Response Time</p>
-                <p class="mt-2 text-3xl font-bold text-emerald-400 font-mono">{overview.averageResponseTimeMs.toFixed(1)} <span class="text-sm font-normal text-gray-400">ms</span></p>
-                <span class="mt-2 inline-block text-[11px] text-emerald-500/80">Healthy performance window</span>
+        {:else if !m || loading}
+            <div class="flex flex-col items-center justify-center space-y-3 py-24">
+                <div class="h-8 w-8 animate-spin rounded-full border-2 border-brand-primary/20 border-t-brand-primary"></div>
+                <p class="font-mono text-xs text-text-faint">Loading metrics…</p>
             </div>
+        {:else}
+            {#if error}
+                <p class="font-mono text-xs text-amber-400">Refresh failed: {error}. Showing the last loaded data.</p>
+            {/if}
 
-            <div class="rounded-xl border border-gray-800/80 bg-[#0E131F] p-5 shadow-lg">
-                <p class="text-xs font-medium text-gray-400">Exceptions Captured</p>
-                <p class={`mt-2 text-3xl font-bold font-mono ${overview.recentExceptionCount > 0 ? 'text-red-400' : 'text-white'}`}>
-                    {overview.recentExceptionCount}
-                </p>
-                <span class="mt-2 inline-block text-[11px] text-gray-500">In the last 24 hours</span>
-            </div>
-
-            <div class="rounded-xl border border-gray-800/80 bg-[#0E131F] p-5 shadow-lg">
-                <p class="text-xs font-medium text-gray-400">Error Rate</p>
-                <p class={`mt-2 text-3xl font-bold font-mono ${overview.errorRatePercent > 0 ? 'text-yellow-400' : 'text-emerald-400'}`}>
-                    {overview.errorRatePercent.toFixed(2)}%
-                </p>
-                <span class="mt-2 inline-block text-[11px] text-gray-500">Targeting &lt; 0.50%</span>
-            </div>
-        </div>
-
-        <!-- Recent Exceptions Section -->
-        <section class="rounded-xl border border-gray-800/80 bg-[#0E131F] shadow-lg overflow-hidden">
-            <div class="border-b border-gray-800/60 p-5 flex items-center justify-between">
-                <div>
-                    <h2 class="font-semibold text-white text-base flex items-center gap-2">
-                        <svg class="w-4 h-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-                        Recent Exceptions
-                    </h2>
-                    <p class="text-xs text-gray-500 mt-0.5">Grouped application errors captured by KraftPulse</p>
-                </div>
-                <span class="px-2.5 py-1 text-xs font-mono text-red-400 bg-red-950/60 border border-red-800/40 rounded-full">
-                    {overview.recentExceptionCount} Total
-                </span>
-            </div>
-
-            <div class="divide-y divide-gray-800/40">
-                {#each overview.recentExceptions as ex}
-                    <div class="p-4 sm:p-5 hover:bg-gray-800/20 transition-colors space-y-1">
-                        <div class="flex items-center justify-between gap-2">
-                            <span class="font-mono text-xs text-red-400 font-semibold truncate">{ex.exceptionType}</span>
-                            <span class="text-[10px] text-gray-500 font-mono shrink-0">{formatDate(ex.lastSeen)}</span>
-                        </div>
-                        <p class="text-xs text-gray-300 break-words">{ex.message}</p>
-                        <div class="flex items-center gap-3 pt-1 text-[10px] text-gray-500 font-mono flex-wrap">
-                            <span>Origin: {ex.originClass}#{ex.originMethod}:{ex.lineNumber}</span>
-                            {#if ex.requestUri}
-                                <span>• Route: {ex.httpMethod} {ex.requestUri}</span>
-                            {/if}
-                            <span>• Occurrences: {ex.occurrenceCount}</span>
-                        </div>
-                    </div>
-                {:else}
-                    <div class="p-8 text-center text-xs text-gray-500 font-mono">No exceptions captured. Application running cleanly!</div>
-                {/each}
-            </div>
-        </section>
-
-        <!-- Stream: Recent Requests Table -->
-        <section class="rounded-xl border border-gray-800/80 bg-[#0E131F] shadow-lg overflow-hidden">
-            <div class="border-b border-gray-800/60 p-5 flex items-center justify-between">
-                <div>
-                    <h2 class="font-semibold text-white text-base">Recent Request Stream</h2>
-                    <p class="text-xs text-gray-500 mt-0.5">Live trace records captured by KraftPulse</p>
-                </div>
-            </div>
-
-            <div class="divide-y divide-gray-800/40">
-                {#each overview.recentRequests as req}
-                    {@const status = req.statusCode ?? 200}
-                    <a
-                        href={`#/requests/${encodeURIComponent(req.eventId)}`}
-                        class="flex items-center justify-between p-4 hover:bg-gray-800/30 transition-colors group"
+            <!-- Activity -->
+            <section class="space-y-5">
+                <h2 class="flex items-center gap-3 text-xl font-semibold text-text-strong"><LayoutGrid class="h-6 w-6 text-text-muted" />Activity</h2>
+                <div class="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                    <ChartCard
+                        title="Requests"
+                        href="#/requests"
+                        value={compact(reqOk + req4 + req5)}
+                        legend={[
+                            { label: '1/2/3XX', color: GRAY, value: compact(reqOk) },
+                            { label: '4XX', color: AMBER, value: compact(req4) },
+                            { label: '5XX', color: RED, value: compact(req5) }
+                        ]}
+                        from={fmtTs(m.from)} to={fmtTs(m.to)}
                     >
-                        <div class="flex items-center gap-4 min-w-0">
-                            <span class={`px-2 py-1 text-[11px] font-mono font-bold rounded border ${
-                                status >= 500 ? 'bg-red-950/60 border-red-800/60 text-red-400' :
-                                status >= 400 ? 'bg-yellow-950/60 border-yellow-800/60 text-yellow-400' :
-                                'bg-emerald-950/60 border-emerald-800/60 text-emerald-400'
-                            }`}>
-                                {req.method} {status}
-                            </span>
-                            <span class="font-mono text-xs text-gray-200 truncate group-hover:text-emerald-400 transition-colors">
-                                {req.path}
-                            </span>
+                        <BarChart data={m.requests} format={fmtTs} height={190} series={[
+                            { key: 'ok', label: '1/2/3XX', color: GRAY },
+                            { key: 'clientError', label: '4XX', color: AMBER },
+                            { key: 'serverError', label: '5XX', color: RED }
+                        ]} />
+                    </ChartCard>
+
+                    <ChartCard
+                        title="Duration"
+                        href="#/requests"
+                        value={`${ms(m.requestDurationSummary.minMs)} - ${ms(m.requestDurationSummary.maxMs)}`}
+                        legend={[
+                            { label: 'AVG', color: GRAY, value: ms(m.requestDurationSummary.avgMs) },
+                            { label: 'P95', color: ORANGE, value: ms(m.requestDurationSummary.p95Ms) }
+                        ]}
+                        from={fmtTs(m.from)} to={fmtTs(m.to)}
+                    >
+                        <AreaChart data={m.requestDuration} format={fmtTs} height={190} series={[
+                            { key: 'p95', label: 'P95', color: ORANGE, area: true },
+                            { key: 'avg', label: 'AVG', color: GRAY }
+                        ]} />
+                    </ChartCard>
+                </div>
+            </section>
+
+            <!-- Application -->
+            <section class="space-y-5">
+                <h2 class="flex items-center gap-3 text-xl font-semibold text-text-strong"><Monitor class="h-6 w-6 text-text-muted" />Application</h2>
+                <div class="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                    <section class="rounded-sm border border-border-strong bg-bg-surface p-5">
+                        <a href="#/exceptions" class="inline-block rounded-sm bg-red-950/70 px-2 py-1 text-xs font-semibold uppercase tracking-wide text-red-400 hover:bg-red-900/70">Exceptions</a>
+                        <h3 class="mt-4 text-[28px] font-bold leading-tight text-text-strong">
+                            {excTotal} {excTotal === 1 ? 'exception' : 'exceptions'} reported in the last {range}.
+                        </h3>
+                        <p class="mt-1 text-text-muted">Errors have impacted {m.affectedUsers} {m.affectedUsers === 1 ? 'user' : 'users'}.</p>
+
+                        <div class="mt-5">
+                            <ChartCard
+                                nested
+                                title="Exceptions"
+                                href="#/exceptions"
+                                value={String(excTotal)}
+                                legend={[
+                                    { label: 'Handled', color: GREEN, value: String(excHandled) },
+                                    { label: 'Unhandled', color: RED, value: String(excUnhandled) }
+                                ]}
+                            >
+                                <BarChart data={m.exceptions} format={fmtTs} height={150} series={[
+                                    { key: 'handled', label: 'Handled', color: GREEN },
+                                    { key: 'unhandled', label: 'Unhandled', color: RED }
+                                ]} />
+                            </ChartCard>
                         </div>
+                    </section>
 
-                        <div class="flex items-center gap-6 shrink-0 font-mono text-xs text-gray-400">
-                            <span class="text-gray-500 text-[11px] hidden sm:inline">{req.traceId.slice(0, 8)}...</span>
-                            <span class="text-white font-medium">{req.durationMs} ms</span>
-                            <span class="text-gray-600 group-hover:translate-x-1 transition-transform">→</span>
+                    <div class="space-y-5">
+                        <ChartCard
+                            title="Jobs"
+                            href="#/scheduled"
+                            value={compact(jobsProcessed + jobsFailed + jobsReleased)}
+                            legend={[
+                                { label: 'Failed', color: RED, value: compact(jobsFailed) },
+                                { label: 'Processed', color: GRAY, value: compact(jobsProcessed) },
+                                { label: 'Released', color: AMBER, value: compact(jobsReleased) }
+                            ]}
+                            from={fmtTs(m.from)} to={fmtTs(m.to)}
+                        >
+                            <BarChart data={m.jobs} format={fmtTs} height={150} series={[
+                                { key: 'processed', label: 'Processed', color: GRAY },
+                                { key: 'released', label: 'Released', color: AMBER },
+                                { key: 'failed', label: 'Failed', color: RED }
+                            ]} />
+                        </ChartCard>
+
+                        <ChartCard
+                            title="Job duration"
+                            href="#/scheduled"
+                            value={`${ms(m.jobDurationSummary.minMs)} - ${ms(m.jobDurationSummary.maxMs)}`}
+                            legend={[
+                                { label: 'AVG', color: GRAY, value: ms(m.jobDurationSummary.avgMs) },
+                                { label: 'P95', color: ORANGE, value: ms(m.jobDurationSummary.p95Ms) }
+                            ]}
+                            from={fmtTs(m.from)} to={fmtTs(m.to)}
+                        >
+                            <AreaChart data={m.jobDuration} format={fmtTs} height={110} series={[
+                                { key: 'p95', label: 'P95', color: ORANGE, area: true },
+                                { key: 'avg', label: 'AVG', color: GRAY }
+                            ]} />
+                        </ChartCard>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Performance -->
+            <section class="space-y-5">
+                <h2 class="flex items-center gap-3 text-xl font-semibold text-text-strong"><Gauge class="h-6 w-6 text-text-muted" />Performance</h2>
+                <div class="grid grid-cols-1 gap-5 xl:grid-cols-2">
+                    <ListCard title="Slow routes" subtitle="slowest first, last {range}" href="#/requests" linkLabel="View all requests"
+                        icon={Globe} empty={!(m.slowRoutes ?? []).length} emptyText="No requests recorded in this period.">
+                        <div class="grid grid-cols-[72px_1fr_64px_88px] gap-3 px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-text-faint">
+                            <span>Method</span><span>Route</span><span class="text-right">Count</span><span class="text-right">Slowest</span>
                         </div>
-                    </a>
-                {:else}
-                    <div class="p-8 text-center text-xs text-gray-500 font-mono">No recent requests recorded yet. Make some HTTP calls to see traces populate!</div>
-                {/each}
-            </div>
-        </section>
+                        <div class="space-y-1.5">
+                            {#each m.slowRoutes ?? [] as r}
+                                <a href={r.id ? `#/requests/${enc(r.id)}` : '#/requests'}
+                                    class="grid grid-cols-[72px_1fr_64px_88px] items-center gap-3 rounded-sm bg-bg-inset px-3 py-3 hover:bg-bg-hover">
+                                    <span class="w-fit rounded-sm px-1.5 py-0.5 font-mono text-[11px] font-bold {methodCls(r.method)}">{r.method}</span>
+                                    <div class="min-w-0">
+                                        <p class="truncate font-mono text-sm text-text-main" title={r.route}>{r.route}</p>
+                                        {#if r.handler}<p class="truncate text-xs text-text-faint">{r.handler}</p>{/if}
+                                    </div>
+                                    <span class="text-right font-mono text-sm text-text-main">{r.count}</span>
+                                    <span class="text-right font-mono text-sm text-text-strong">{ms(r.slowestMs)}</span>
+                                </a>
+                            {/each}
+                        </div>
+                    </ListCard>
 
-    {/if}
+                    <ListCard title="Slow queries" subtitle="slowest first, last {range}" href="#/queries" linkLabel="View all queries"
+                        icon={Database} empty={!(m.slowQueries ?? []).length} emptyText="No queries recorded in this period.">
+                        <div class="grid grid-cols-[1fr_64px_88px] gap-3 px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-text-faint">
+                            <span>Query</span><span class="text-right">Count</span><span class="text-right">Slowest</span>
+                        </div>
+                        <div class="space-y-1.5">
+                            {#each m.slowQueries ?? [] as q}
+                                <a href={q.id ? `#/queries/${enc(q.id)}` : '#/queries'}
+                                    class="grid grid-cols-[1fr_64px_88px] items-center gap-3 rounded-sm bg-bg-inset px-3 py-3 hover:bg-bg-hover">
+                                    <div class="min-w-0">
+                                        <p class="truncate font-mono text-sm text-text-main" title={q.query}>{q.query}</p>
+                                        {#if q.location}<p class="truncate text-xs text-text-faint">{q.location}</p>{/if}
+                                    </div>
+                                    <span class="text-right font-mono text-sm text-text-main">{q.count}</span>
+                                    <span class="text-right font-mono text-sm text-text-strong">{ms(q.slowestMs)}</span>
+                                </a>
+                            {/each}
+                        </div>
+                    </ListCard>
 
+                    <div class="xl:col-span-2">
+                        <ListCard title="Exceptions" subtitle="most frequent, last {range}" href="#/exceptions" linkLabel="View all exceptions"
+                            icon={AlertTriangle} empty={!(m.topExceptions ?? []).length} emptyText="No exceptions captured. Application running cleanly.">
+                            <div class="grid grid-cols-[1fr_72px_64px] gap-3 px-3 pb-2 text-xs font-semibold uppercase tracking-wide text-text-faint">
+                                <span>Source</span><span class="text-right">Latest</span><span class="text-right">Count</span>
+                            </div>
+                            <div class="space-y-1.5">
+                                {#each m.topExceptions ?? [] as e}
+                                    <a href={exceptionHref(e)}
+                                        class="grid grid-cols-[1fr_72px_64px] items-center gap-3 rounded-sm bg-bg-inset px-3 py-3 hover:bg-bg-hover">
+                                        <div class="min-w-0">
+                                            <p class="truncate font-mono text-sm text-text-main" title={e.title}>{e.title}</p>
+                                            {#if e.location}<p class="truncate text-xs text-text-faint">{e.location}</p>{/if}
+                                        </div>
+                                        <span class="text-right font-mono text-sm text-text-main">{ago(e.latest)}</span>
+                                        <span class="text-right font-mono text-sm text-text-strong">{e.count}</span>
+                                    </a>
+                                {/each}
+                            </div>
+                        </ListCard>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Resources: JVM-wide, so it ignores the module selector -->
+            <section class="space-y-5">
+                <h2 class="flex items-center gap-3 text-xl font-semibold text-text-strong"><Cpu class="h-6 w-6 text-text-muted" />Resources</h2>
+                <ResourceCard {range} {fmtTs} />
+            </section>
+
+            <!-- Cache: counters since startup, so it does not follow the time range -->
+            <section class="space-y-5">
+                <h2 class="flex items-center gap-3 text-xl font-semibold text-text-strong"><Layers class="h-6 w-6 text-text-muted" />Cache</h2>
+                <CacheCard />
+            </section>
+        {/if}
+    </div>
 </div>
