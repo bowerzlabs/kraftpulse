@@ -1,5 +1,47 @@
 import { apiFetch } from './client'
 
+
+
+// The page metadata field names depend on PagedTelemetryResponse; the page reads the common spellings.
+export interface PagedResponse<T> {
+    content: T[]
+    page?: number
+    size?: number
+    totalElements?: number
+    total?: number
+    totalItems?: number
+    totalPages?: number
+}
+
+export interface RequestsQuery {
+    page: number
+    size: number
+    method?: string
+    status?: string // '2xx' | '3xx' | '4xx' | '5xx' | 'error'
+    search?: string
+}
+
+export function getRequests(
+    q: Partial<RequestsQuery> = {}
+): Promise<PagedResponse<RequestSummary>> {
+    const page = Number.isFinite(q.page) && (q.page ?? 0) >= 1 ? Math.floor(q.page!) : 1
+    const size = Number.isFinite(q.size) && (q.size ?? 0) >= 1 ? Math.floor(q.size!) : 20
+
+    const params = new URLSearchParams({
+        page: String(page),
+        size: String(size)
+    })
+    if (q.method) params.set('method', q.method)
+    if (q.status) params.set('status', q.status)
+    if (q.search) params.set('search', q.search)
+
+    return apiFetch<PagedResponse<RequestSummary>>(`/requests?${params}`)
+}
+
+// export function getScheduledJobs(limit = 50): Promise<ScheduledJobSummary[]> {
+//     return apiFetch<ScheduledJobSummary[]>(`/jobs?limit=${encodeURIComponent(limit)}`)
+// }
+
 export interface EndpointStat {
     path: string
     averageDurationMs: number
@@ -32,6 +74,7 @@ export interface OverviewResponse {
     recentExceptionCount: number
     recentRequests: RequestSummary[]
     recentExceptions: ExceptionSummary[]
+    recentScheduledJobs: ScheduledJobSummary[]
 }
 
 export interface ExceptionSummary {
@@ -47,6 +90,37 @@ export interface ExceptionSummary {
     requestUri: string
     occurrenceCount: number
     lastSeen: string
+}
+
+export interface RequestDetailsResponse {
+    traceId: string
+    spanId: string | null
+
+    method: string | null
+    path: string | null
+    route: string | null
+    statusCode: number | null
+    durationMs: number
+    startedAt: string | null
+    completedAt: string | null
+
+    client: ClientInfo | null
+    security: SecurityInfo | null
+    controller: ControllerInfo | null
+
+    waterfall: WaterfallNode[]
+
+    database: DatabaseSummary
+    queries: QueryEventSummary[]
+    outboundCalls: OutboundCallDetail[]
+    scheduledJobs?: ScheduledJobSummary[]
+    exceptions?: ExceptionSummary[]
+
+    error: RequestErrorResponse | null
+
+    performance: PerformanceSummary
+
+    attributes: Record<string, string>
 }
 
 export function getOverview(): Promise<OverviewResponse> {
@@ -136,7 +210,7 @@ export interface RequestDetailsResponse {
     path: string | null
     route: string | null
     statusCode: number | null
-    durationMs: number | null
+    durationMs: number
     startedAt: string | null
     completedAt: string | null
 
@@ -207,17 +281,6 @@ export interface DatabaseQueryResponse {
     transactionId: string | null
 }
 
-// =============================================================================
-// Paste into src/lib/api/kraftpulse.ts
-//   1. Delete the old `OutboundCallResponse` interface.
-//   2. In `RequestDetailsResponse`, change
-//          outboundCalls: OutboundCallResponse[]
-//      to
-//          outboundCalls: OutboundCallDetail[]
-//   3. Add this interface.
-// =============================================================================
-
-/** Mirrors OutboundHttpEventDetailResponse. */
 export interface OutboundCallDetail {
     id: string
     requestId: string | null
@@ -246,6 +309,20 @@ export interface OutboundCallDetail {
     clientType: string | null
     errorType: string | null
     errorMessage: string | null
+    timestamp: string
+}
+
+export interface ScheduledJobSummary{
+    id: string,
+    requestId: string | null
+    traceId: string
+    jobName: string
+    jobGroup: string
+    executionType: string
+    cronExpression: string
+    durationMs: number
+    status: string
+    error: boolean
     timestamp: string
 }
 
@@ -304,4 +381,252 @@ export function getOutboundDetails(
     return apiFetch<OutboundCallDetail>(
         `/outbound/${encodeURIComponent(outboundId)}`
     )
+}
+
+export type RangeKey = '1h' | '6h' | '24h' | '7d' | '14d' | '30d'
+
+export interface DurationBucket { ts: string; avg: number; p95: number }
+export interface DurationSummary { minMs: number; maxMs: number; avgMs: number; p95Ms: number }
+
+export interface SlowRoute {
+    id: string
+    method: string
+    route: string
+    handler: string | null
+    count: number
+    slowestMs: number
+    avgMs: number
+}
+
+export interface SlowQuery {
+    query: string
+    location: string | null
+    count: number
+    slowestMs: number
+    avgMs: number
+    id: string | null // slowest execution, for linking to #/queries/:id
+}
+
+export interface ExceptionRow {
+    kind: 'request' | 'job'
+    title: string
+    location: string | null
+    count: number
+    latest: string | null
+    refId: string | null // traceId for requests, job event id for jobs
+}
+
+export interface DashboardMetrics {
+    from: string // ISO timestamps of the window
+    to: string
+    requests: { ts: string; ok: number; clientError: number; serverError: number }[] // ok = 1/2/3XX
+    requestDuration: DurationBucket[]
+    requestDurationSummary: DurationSummary
+    exceptions: { ts: string; handled: number; unhandled: number }[]
+    affectedUsers: number
+    jobs: { ts: string; processed: number; failed: number; released: number }[]
+    jobDuration: DurationBucket[]
+    jobDurationSummary: DurationSummary
+    slowRoutes: SlowRoute[]
+    slowQueries: SlowQuery[]
+    topExceptions: ExceptionRow[]
+}
+
+export function getDashboardMetrics(range: RangeKey): Promise<DashboardMetrics> {
+    return apiFetch<DashboardMetrics>(`/metrics?range=${range}`)
+}
+
+// types
+export interface ExceptionSummary {
+    id: string
+    traceId: string
+    exceptionType: string
+    simpleName: string
+    message: string
+    originClass: string
+    originMethod: string
+    lineNumber: number
+    httpMethod: string
+    requestUri: string
+    occurrenceCount: number
+    lastSeen: string // ISO
+}
+
+export interface ExceptionsQuery {
+    page?: number
+    size?: number
+    /** 'request' | 'job' — matches controller KINDS */
+    kind?: string
+    /** 'recent' | 'count' — matches controller SORTS */
+    sort?: string
+    search?: string
+}
+
+// export function getExceptions(
+//     q: ExceptionsQuery = {}
+// ): Promise<PagedResponse<ExceptionSummary>> {
+//     const page = Number.isFinite(q.page) && (q.page ?? 0) >= 1 ? Math.floor(q.page!) : 1
+//     const size = Number.isFinite(q.size) && (q.size ?? 0) >= 1 ? Math.floor(q.size!) : 20
+//
+//     const params = new URLSearchParams({
+//         page: String(page),
+//         size: String(size)
+//     })
+//     if (q.kind) params.set('kind', q.kind)
+//     if (q.sort) params.set('sort', q.sort)
+//     if (q.search) params.set('search', q.search)
+//
+//     return apiFetch<PagedResponse<ExceptionSummary>>(`/exceptions?${params}`)
+// }
+
+export interface EventMetadata {
+    eventId?: string
+    timestamp?: string
+    applicationName?: string | null
+    traceId?: string | null
+    spanId?: string | null
+}
+
+export interface ExceptionDetailResponse {
+    metadata: EventMetadata | null
+    exceptionType: string
+    simpleName: string
+    message: string | null
+    rootCauseType: string | null
+    rootCauseMessage: string | null
+    originClass: string | null
+    originMethod: string | null
+    lineNumber: number
+    stacktrace: string | null
+    httpMethod: string | null
+    requestUri: string | null
+    queryString: string | null
+    handlerName: string | null
+    clientIp: string | null
+    headers: Record<string, string> | null
+    linkedQuerySpanId: string | null
+    firstSeen: string | null
+    lastSeen: string | null
+    occurrenceCount: number
+}
+
+export function getExceptionDetails(id: string): Promise<ExceptionDetailResponse> {
+    return apiFetch<ExceptionDetailResponse>(
+        `/exceptions/${encodeURIComponent(id)}`
+    )
+}
+
+// Add to the bottom of src/lib/api/kraftpulse.ts (after the getRequests block).
+// PagedResponse, apiFetch, ScheduledJobSummary, ExceptionSummary and QueryEventSummary are already defined there.
+
+export interface OutboundSummary {
+    id: string
+    requestId: string | null
+    traceId: string
+    httpMethod: string
+    targetService: string | null
+    host: string
+    path: string
+    statusCode: number // -1 when the call failed before a response arrived
+    durationMs: number
+    // The Java component may serialize as either name
+    error?: boolean
+    isError?: boolean
+    errorType: string | null
+    clientType: string | null
+    timestamp: string
+}
+
+const qs = (params: Record<string, string | number | undefined>) => {
+    const out = new URLSearchParams()
+    for (const [key, value] of Object.entries(params)) {
+        if (value !== undefined && value !== '') out.set(key, String(value))
+    }
+    return out.toString()
+}
+
+export const getScheduledJobs = (q: { page: number; size: number; status?: string; type?: string; search?: string }) =>
+    apiFetch<PagedResponse<ScheduledJobSummary>>(`/scheduled?${qs(q)}`)
+
+export const getOutboundCalls = (q: { page: number; size: number; method?: string; status?: string; search?: string }) =>
+    apiFetch<PagedResponse<OutboundSummary>>(`/outbound?${qs(q)}`)
+
+export const getExceptions = (q: { page: number; size: number; kind?: string; sort?: string; search?: string }) =>
+    apiFetch<PagedResponse<ExceptionSummary>>(`/exceptions?${qs(q)}`)
+
+export const getQueries = (q: { page: number; size: number; operation?: string; flag?: string; search?: string }) =>
+    apiFetch<PagedResponse<QueryEventSummary>>(`/queries?${qs(q)}`)
+
+// The exception detail endpoint returns the stored event as-is (flat fields, with the stack trace).
+export interface ExceptionEventDetail {
+    id: string
+    requestId: string | null // equals the request's eventId, so it links to #/requests/:eventId
+    traceId: string | null
+    spanId: string | null
+    applicationName: string | null
+    exceptionType: string
+    simpleName: string
+    message: string | null
+    rootCauseType: string | null
+    rootCauseMessage: string | null
+    originClass: string | null
+    originMethod: string | null
+    lineNumber: number
+    stacktrace: string | null
+    httpMethod: string | null
+    requestUri: string | null
+    queryString: string | null
+    handlerName: string | null // "job:Class#method" for exceptions thrown inside a job
+    clientIp: string | null
+    headers: Record<string, string>
+    linkedQuerySpanId: string | null
+    firstSeen: string | null
+    lastSeen: string | null
+    occurrenceCount: number
+}
+
+export const getExceptionEvent = (id: string) =>
+    apiFetch<ExceptionEventDetail>(`/exceptions/${encodeURIComponent(id)}`)
+
+
+// =============================================================================
+// Paste into src/lib/api/kraftpulse.ts (apiFetch is already imported there)
+// =============================================================================
+
+/** Mirrors ScheduledJobDetailResponse. Instants arrive as ISO strings. */
+export interface ScheduledJobDetail {
+    id: string
+    traceId: string
+    spanId: string
+    applicationName: string
+    jobName: string
+    jobGroup: string | null
+    cronExpression: string | null
+    /** Scheduled, async, runner or tracked. */
+    executionType: string
+    threadName: string | null
+    durationMs: number
+    /** "success" or "failed". */
+    status: string
+    error: boolean
+    errorType: string | null
+    errorMessage: string | null
+    lastSuccessfulRun: string | null
+    timestamp: string
+}
+
+export function getScheduledJobDetails(id: string): Promise<ScheduledJobDetail> {
+    return apiFetch<ScheduledJobDetail>(`/scheduled/${encodeURIComponent(id)}`)
+}
+
+export interface SlowQueryStat {
+    /** Normalized SQL, used as the grouping key. */
+    query: string
+    /** "Repository#method", or null. */
+    location: string | null
+    count: number
+    slowestMs: number
+    avgMs: number
+    /** Link target: #/queries/{slowestId} */
+    slowestId: string
 }

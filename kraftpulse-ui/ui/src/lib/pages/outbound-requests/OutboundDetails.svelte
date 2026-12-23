@@ -4,7 +4,7 @@
     import {
         getOutboundDetails,
         type OutboundCallDetail
-    } from '../api/kraftpulse'
+    } from '../../api/kraftpulse'
 
     let detail: OutboundCallDetail | null = null
     let loading = true

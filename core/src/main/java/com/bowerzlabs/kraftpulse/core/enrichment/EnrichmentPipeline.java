@@ -1,10 +1,11 @@
-
 package com.bowerzlabs.kraftpulse.core.enrichment;
 
 import com.bowerzlabs.kraftpulse.core.masking.MaskingEngine;
 import com.bowerzlabs.kraftpulse.shared.enrichment.NPlusOneDetector;
+import com.bowerzlabs.kraftpulse.shared.model.*;
 import com.bowerzlabs.kraftpulse.shared.store.KraftPulseEventStore;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.logging.Logger;
 
@@ -27,25 +28,21 @@ public final class EnrichmentPipeline {
                 Objects.requireNonNull(nPlusOneDetector);
     }
 
-//    public void onQueryCompleted(QueryEvent query) {
-//        QueryEvent masked = query.withSql(
+    public void onQueryCompleted(ApplicationQueryEvent query) {
+//        LOG.info("onQueryCompleted " + query);
+//        ApplicationQueryEvent masked = query.withSql(
 //                maskingEngine.mask(query.sql())
 //        );
-//
-//        store.saveQuery(masked);
-//    }
-//
-//    public void onRequestCompleted(RequestEvent request) {
-//        List<QueryEvent> queries =
-//                store.queriesByTraceId(request.traceId());
-//
-//        var warnings = nPlusOneDetector.detect(queries);
-//
-//        RequestEvent enriched =
-//                request.withEnrichment(queries, warnings);
-//
-//        store.saveRequest(enriched);
-//
+
+        store.saveQuery(query);
+    }
+
+
+    public void onRequestCompleted(ApplicationInboundHttpRequestEvent request) {
+//        LOG.info("onRequestCompleted started" + request);
+
+        store.saveRequest(request);
+
 //        if (!warnings.isEmpty()) {
 //            log.debug(
 //                    "N+1 patterns detected: traceId={}, count={}",
@@ -53,25 +50,39 @@ public final class EnrichmentPipeline {
 //                    warnings.size()
 //            );
 //        }
-//    }
-//
-//    public void onExceptionCaptured(ExceptionEvent event) {
-//        // Ensure sensitive exception data is redacted before persistence.
-//        // Add an event-level masking operation to your model/engine.
-//        store.saveException(event);
-//    }
-//
+//        LOG.info("onRequestCompleted completed" + request);
+    }
+
+
+    public void onExceptionCaptured(ApplicationExceptionEvent event) {
+//        LOG.info("onExceptionCaptured started" + event);
+
+        // Mask headers map using the engine's built-in field rule checker
+        Map<String, String> safeHeaders = maskingEngine.maskFields(event.headers());
+
+        // Create the masked copy
+        ApplicationExceptionEvent maskedEvent = event.withMaskedHeaders(safeHeaders);
+
+        // Save to store
+        store.saveException(maskedEvent);
+
+//        LOG.info("onExceptionCaptured completed" + event);
+    }
+
+
 //    public void onLifecycleCaptured(LifecycleEvent event) {
 //        store.saveLifecycle(event);
 //    }
 //
-//    public void onScheduledJobCompleted(ScheduledJobEvent event) {
-//        store.saveScheduledJob(event);
-//    }
-//
-//    public void onOutboundCallCompleted(OutboundCallEvent event) {
-//        store.saveOutboundCall(event);
-//    }
+
+    public void onScheduledJobCompleted(ApplicationJobScheduledJobEvent event) {
+        store.saveScheduledJob(event);
+    }
+
+    public void onOutboundCallCompleted(ApplicationOutboundHttpRequestEvent event) {
+        LOG.info("onOutboundCallCompleted " + event);
+        store.saveOutbound(event);
+    }
 
 
 }
