@@ -5,15 +5,31 @@ import com.bowerzlabs.kraftpulse.core.trace.TraceProvider;
 import com.bowerzlabs.kraftpulse.shared.constants.HttpMethod;
 import com.bowerzlabs.kraftpulse.shared.model.ApplicationInboundHttpRequestEvent;
 import com.bowerzlabs.kraftpulse.shared.model.EventMetadata;
+import com.bowerzlabs.kraftpulse.shared.enrichment.NPlusOneDetector;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerMapping;
 
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.*;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
 
+/** Module: springboot-starter */
 public class InboundHttpRequestEventBuilder {
+
+    private static final String[] SENSITIVE_HEADER_PARTS = {
+            "authorization", "cookie", "api-key", "apikey", "token", "secret", "x-auth", "password"
+    };
+    private static final String[] SENSITIVE_PARAM_PARTS = {
+            "password", "passwd", "secret", "token", "key", "auth", "credential", "session", "jwt", "signature"
+    };
 
     private final String applicationName;
     private final TraceProvider traceProvider;
@@ -28,7 +44,8 @@ public class InboundHttpRequestEventBuilder {
             HttpServletResponse response,
             Instant startedAt,
             long durationNanos,
-            Throwable unhandledException
+            Throwable unhandledException,
+            NPlusOneDetector.RequestSummary queries
     ) {
         String requestId = (String) request.getAttribute(HttpRequestCaptureFilter.INBOUND_REQUEST_ID);
         if (requestId == null || requestId.isBlank()) {
@@ -57,6 +74,8 @@ public class InboundHttpRequestEventBuilder {
             statusCode = 500;
         }
 
+        NPlusOneDetector.RequestSummary q = queries != null ? queries : NPlusOneDetector.RequestSummary.EMPTY;
+
         return ApplicationInboundHttpRequestEvent.create(
                 metadata,
                 HttpMethod.valueOf(request.getMethod().toUpperCase(Locale.ROOT)),
@@ -75,10 +94,10 @@ public class InboundHttpRequestEventBuilder {
                 -1L,
                 extractAndMaskHeaders(request),
                 extractQueryParams(request),
-                0,
-                0L,
+                q.queryCount(),
+                q.totalQueryMs(),
                 unhandledException != null || statusCode >= 500,
-                false
+                q.hasNPlusOne()
         );
     }
 
@@ -97,7 +116,8 @@ public class InboundHttpRequestEventBuilder {
                     if (!isValid(traceId, 32, "0{32}") && isValid(ctx.traceId(), 32, "0{32}")) traceId = ctx.traceId();
                     if (!isValid(spanId, 16, "0{16}") && isValid(ctx.spanId(), 16, "0{16}")) spanId = ctx.spanId();
                 }
-            } catch (RuntimeException ignored) {}
+            } catch (RuntimeException ignored) {
+            }
         }
 
         if (!isValid(traceId, 32, "0{32}")) traceId = UUID.randomUUID().toString().replace("-", "");
@@ -114,26 +134,52 @@ public class InboundHttpRequestEventBuilder {
     }
 
     private Map<String, String> extractAndMaskHeaders(HttpServletRequest request) {
-        Map<String, String> map = new HashMap<>();
+        Map<String, String> map = new LinkedHashMap<>();
         Enumeration<String> names = request.getHeaderNames();
         if (names != null) {
             while (names.hasMoreElements()) {
                 String name = names.nextElement();
-                String lower = name.toLowerCase(Locale.ROOT);
-                if (lower.contains("authorization") || lower.contains("cookie") || lower.contains("api-key") || lower.contains("set-cookie")) {
-                    map.put(name, "[MASKED]");
-                } else {
-                    map.put(name, request.getHeader(name));
-                }
+                map.put(name, containsAny(name, SENSITIVE_HEADER_PARTS) ? "[MASKED]" : request.getHeader(name));
             }
         }
         return map;
     }
 
+    /**
+     * Parses ONLY the URL query string. request.getParameterMap() would also parse
+     * form-encoded request bodies, which can contain passwords.
+     */
     private Map<String, String> extractQueryParams(HttpServletRequest request) {
-        Map<String, String> map = new HashMap<>();
-        request.getParameterMap().forEach((k, v) -> map.put(k, v == null ? "" : String.join(",", v)));
+        Map<String, String> map = new LinkedHashMap<>();
+        String query = request.getQueryString();
+        if (query == null || query.isBlank()) {
+            return map;
+        }
+        for (String pair : query.split("&")) {
+            if (pair.isEmpty()) continue;
+            int eq = pair.indexOf('=');
+            String name = decode(eq >= 0 ? pair.substring(0, eq) : pair);
+            String value = eq >= 0 ? decode(pair.substring(eq + 1)) : "";
+            String stored = containsAny(name, SENSITIVE_PARAM_PARTS) ? "[MASKED]" : value;
+            map.merge(name, stored, (a, b) -> a + "," + b);
+        }
         return map;
+    }
+
+    private static String decode(String s) {
+        try {
+            return URLDecoder.decode(s, StandardCharsets.UTF_8);
+        } catch (IllegalArgumentException e) {
+            return s;
+        }
+    }
+
+    private static boolean containsAny(String name, String[] parts) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        for (String part : parts) {
+            if (lower.contains(part)) return true;
+        }
+        return false;
     }
 
     private String getClientIp(HttpServletRequest request) {
@@ -141,5 +187,6 @@ public class InboundHttpRequestEventBuilder {
         return (fwd != null && !fwd.isBlank()) ? fwd.split(",")[0].trim() : request.getRemoteAddr();
     }
 
-    private record TraceIds(String traceId, String spanId) {}
+    private record TraceIds(String traceId, String spanId) {
+    }
 }

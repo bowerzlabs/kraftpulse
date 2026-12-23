@@ -1,39 +1,103 @@
 <script lang="ts">
-    import { location, push } from 'svelte-spa-router'
+    import { location } from 'svelte-spa-router'
+    import { LayoutDashboard, Globe, Briefcase, AlertTriangle, Database, Send, Settings, ChevronsUpDown } from 'lucide-svelte'
+    import type { ApplicationDetails } from '../api/kraftpulse'
 
-    export let onNavigate: () => void = () => {}
+    export let application: ApplicationDetails | null = null
+    export let loading = false
+    export let error: string | null = null
+    export let open = false
+    export let onClose: () => void = () => {}
 
-    const navItems = [
-        { path: '/', label: 'Overview', icon: 'M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z' },
-        { path: '/requests', label: 'HTTP Requests', icon: 'M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4' },
-        { path: '/queries', label: 'Queries (JPA/Mongo)', icon: 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4' },
-        { path: '/outbound', label: 'Outbound HTTP', icon: 'M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14' },
-        { path: '/exceptions', label: 'Exceptions', icon: 'M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
-        { path: '/cache', label: 'Cache & Metrics', icon: 'M13 10V3L4 14h7v7l9-11h-7z' },
-        { path: '/lifecycle', label: 'Startup & Jobs', icon: 'M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z' }
+    const top = [{ label: 'Dashboard', path: '/', icon: LayoutDashboard }]
+
+    // Every path here must exist in src/routes.ts
+    const groups = [
+        {
+            title: 'Activity',
+            items: [
+                { label: 'Requests', path: '/requests', icon: Globe },
+                { label: 'Jobs', path: '/scheduled', icon: Briefcase },
+                { label: 'Exceptions', path: '/exceptions', icon: AlertTriangle },
+                { label: 'Queries', path: '/queries', icon: Database },
+                { label: 'Outgoing Requests', path: '/outbound', icon: Send }
+            ]
+        }
     ]
+    const bottom = [{ label: 'Settings', path: '/settings', icon: Settings }]
 
-    function navigate(path: string) {
-        push(path)
-        onNavigate()
-    }
+    $: appName = application?.appName ?? 'KraftPulse'
+    const isActive = (path: string, current: string) => (path === '/' ? current === '/' : current.startsWith(path))
 </script>
 
-<nav class="p-3 flex-1 space-y-1 overflow-y-auto">
-    {#each navItems as item}
-        {@const isActive = $location === item.path || ($location.startsWith(item.path) && item.path !== '/')}
-        <button
-            on:click={() => navigate(item.path)}
-            class={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
-                isActive
-                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                    : 'text-gray-400 hover:bg-gray-800/40 hover:text-gray-200'
-            }`}
-        >
-            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d={item.icon}/>
-            </svg>
-            <span>{item.label}</span>
-        </button>
-    {/each}
-</nav>
+{#if open}
+    <button class="fixed inset-0 z-30 bg-black/60 lg:hidden" aria-label="Close navigation" on:click={onClose}></button>
+{/if}
+
+<aside
+    class="fixed inset-y-0 left-0 z-40 flex w-64 shrink-0 -translate-x-full flex-col border-r border-border-subtle bg-bg-chrome transition-transform lg:static lg:translate-x-0 {open ? 'translate-x-0' : ''}"
+>
+    <div class="flex items-center gap-3 px-4 py-4">
+        <div class="flex h-9 w-9 items-center justify-center rounded-sm bg-brand-primary/15 text-sm font-bold text-brand-text">
+            {appName.slice(0, 1).toUpperCase()}
+        </div>
+        <div class="min-w-0 flex-1">
+            <p class="truncate text-sm font-semibold text-text-strong">{loading ? 'Loading…' : appName}</p>
+            <p class="truncate text-xs text-text-muted">All environments</p>
+        </div>
+        <ChevronsUpDown class="h-4 w-4 text-text-muted" />
+    </div>
+
+    <nav class="flex-1 space-y-6 overflow-y-auto px-3 py-2 text-sm">
+        <ul class="space-y-1">
+            {#each top as item}
+                {@const active = isActive(item.path, $location)}
+                <li>
+                    <a href={`#${item.path}`} on:click={onClose}
+                        class="flex items-center gap-3 rounded-sm border px-3 py-2 transition-colors {active ? 'border-dashed border-brand-primary/60 bg-brand-primary/10 font-mono text-brand-text' : 'border-transparent text-text-main hover:bg-white/5'}">
+                        <svelte:component this={item.icon} class="h-[18px] w-[18px]" />{item.label}
+                    </a>
+                </li>
+            {/each}
+        </ul>
+
+        {#each groups as group}
+            <div>
+                <p class="mb-2 px-3 text-xs font-semibold text-text-faint">{group.title}</p>
+                <ul class="space-y-0.5">
+                    {#each group.items as item}
+                        {@const active = isActive(item.path, $location)}
+                        <li>
+                            <a href={`#${item.path}`} on:click={onClose}
+                                class="flex items-center gap-3 rounded-sm border px-3 py-2 transition-colors {active ? 'border-dashed border-brand-primary/60 bg-brand-primary/10 font-mono text-brand-text' : 'border-transparent text-text-main hover:bg-white/5'}">
+                                <svelte:component this={item.icon} class="h-[18px] w-[18px]" />{item.label}
+                            </a>
+                        </li>
+                    {/each}
+                </ul>
+            </div>
+        {/each}
+
+        <ul class="space-y-0.5 pt-2">
+            {#each bottom as item}
+                <li>
+                    <a href={`#${item.path}`} on:click={onClose}
+                        class="flex items-center gap-3 rounded-sm px-3 py-2 text-text-main transition-colors hover:bg-white/5">
+                        <svelte:component this={item.icon} class="h-[18px] w-[18px]" />{item.label}
+                    </a>
+                </li>
+            {/each}
+        </ul>
+    </nav>
+
+    <div class="border-t border-border-subtle px-4 py-3 font-mono text-xs">
+        {#if error}
+            <p class="flex items-center gap-2 text-red-400"><span class="h-2 w-2 rounded-full bg-red-500"></span>Agent unreachable</p>
+        {:else}
+            <p class="flex items-center gap-2 text-text-muted">
+                <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
+                Connected{application ? ` · ${application.freeMemoryMb} MB heap free` : ''}
+            </p>
+        {/if}
+    </div>
+</aside>

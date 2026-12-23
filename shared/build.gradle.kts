@@ -1,9 +1,10 @@
 plugins {
     `java-library`
+    `maven-publish`
 }
 
 group = "com.bowerzlabs.kraftpulse"
-version = "1.0-SNAPSHOT"
+version = "0.1.0-SNAPSHOT"
 
 repositories {
     mavenCentral()
@@ -15,6 +16,30 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
+java {
+    withSourcesJar()
+//    withJavadocJar()
+}
+
 tasks.test {
     useJUnitPlatform()
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("mavenJava") {
+            from(components["java"])
+
+            artifactId = "shared"
+
+            pom {
+                name.set("KraftPulse Shared")
+                description.set("Shared models, configuration, and contracts for KraftPulse")
+            }
+        }
+    }
+
+    repositories {
+        mavenLocal()
+    }
 }

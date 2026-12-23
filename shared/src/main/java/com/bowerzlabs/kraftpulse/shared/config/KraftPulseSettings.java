@@ -19,5 +19,9 @@ public interface KraftPulseSettings {
 
   MaskingSettings getMasking();
 
-  RetentionSettings  getRetention();
+  RetentionSettings getRetention();
+
+  default OutboundSettings getOutbound() {
+    return OutboundSettings.defaults();
+  }
 }

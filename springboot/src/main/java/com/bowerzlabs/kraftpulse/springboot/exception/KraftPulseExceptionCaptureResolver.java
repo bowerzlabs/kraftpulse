@@ -2,9 +2,9 @@ package com.bowerzlabs.kraftpulse.springboot.exception;
 
 import com.bowerzlabs.kraftpulse.core.capture.KraftPulseCaptureService;
 import com.bowerzlabs.kraftpulse.core.trace.TraceContext;
+import com.bowerzlabs.kraftpulse.core.trace.TraceProvider;
 import com.bowerzlabs.kraftpulse.shared.model.ApplicationExceptionEvent;
 import com.bowerzlabs.kraftpulse.springboot.request.HttpRequestCaptureFilter;
-import com.bowerzlabs.kraftpulse.springboot.telemetry.KraftPulseTelemetry;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.Nullable;
@@ -17,8 +17,6 @@ import org.springframework.web.servlet.ModelAndView;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.*;
 
 public class KraftPulseExceptionCaptureResolver implements HandlerExceptionResolver, Ordered {
@@ -26,16 +24,16 @@ public class KraftPulseExceptionCaptureResolver implements HandlerExceptionResol
     private static final Logger log = LoggerFactory.getLogger(KraftPulseExceptionCaptureResolver.class);
 
     private final KraftPulseCaptureService captureService;
-    private final KraftPulseTelemetry telemetry;
+    private final TraceProvider traceProvider;
     private final String applicationName;
 
     public KraftPulseExceptionCaptureResolver(
             KraftPulseCaptureService captureService,
-            @Nullable KraftPulseTelemetry telemetry,
+            @Nullable TraceProvider traceProvider,
             String applicationName
     ) {
         this.captureService = captureService;
-        this.telemetry = telemetry;
+        this.traceProvider = traceProvider;
         this.applicationName = applicationName != null ? applicationName : "kraftpulse-app";
     }
 
@@ -60,31 +58,24 @@ public class KraftPulseExceptionCaptureResolver implements HandlerExceptionResol
             return null;
         }
 
-        String requestId = (String) request.getAttribute(HttpRequestCaptureFilter.INBOUND_REQUEST_ID);
+        // Pull active context from TraceProvider (which already holds pre-bound requestId, traceId, and spanId)
+        TraceContext ctx = (traceProvider != null) ? traceProvider.currentContext() : null;
+
+        String requestId = (ctx != null && ctx.requestId() != null) ? ctx.requestId() : (String) request.getAttribute(HttpRequestCaptureFilter.INBOUND_REQUEST_ID);
         if (requestId == null || requestId.isBlank()) {
             requestId = UUID.randomUUID().toString();
             request.setAttribute(HttpRequestCaptureFilter.INBOUND_REQUEST_ID, requestId);
         }
 
-        String traceId = (String) request.getAttribute(HttpRequestCaptureFilter.TRACE_ID_ATTRIBUTE);
-        String spanId = (String) request.getAttribute(HttpRequestCaptureFilter.SPAN_ID_ATTRIBUTE);
-
-        if ((!isValidTrace(traceId, 32, "0{32}") || !isValidTrace(spanId, 16, "0{16}")) && telemetry != null) {
-            try {
-                TraceContext ctx = telemetry.currentContext();
-                if (ctx != null) {
-                    if (!isValidTrace(traceId, 32, "0{32}") && isValidTrace(ctx.traceId(), 32, "0{32}")) {
-                        traceId = ctx.traceId();
-                    }
-                    if (!isValidTrace(spanId, 16, "0{16}") && isValidTrace(ctx.spanId(), 16, "0{16}")) {
-                        spanId = ctx.spanId();
-                    }
-                }
-            } catch (RuntimeException ignored) {}
+        String traceId = (ctx != null && isValidTrace(ctx.traceId(), 32, "0{32}")) ? ctx.traceId() : (String) request.getAttribute(HttpRequestCaptureFilter.TRACE_ID_ATTRIBUTE);
+        if (!isValidTrace(traceId, 32, "0{32}")) {
+            traceId = UUID.randomUUID().toString().replace("-", "");
         }
 
-        if (!isValidTrace(traceId, 32, "0{32}")) traceId = UUID.randomUUID().toString().replace("-", "");
-        if (!isValidTrace(spanId, 16, "0{16}")) spanId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        String spanId = (ctx != null && isValidTrace(ctx.spanId(), 16, "0{16}")) ? ctx.spanId() : (String) request.getAttribute(HttpRequestCaptureFilter.SPAN_ID_ATTRIBUTE);
+        if (!isValidTrace(spanId, 16, "0{16}")) {
+            spanId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        }
 
         request.setAttribute(HttpRequestCaptureFilter.TRACE_ID_ATTRIBUTE, traceId);
         request.setAttribute(HttpRequestCaptureFilter.SPAN_ID_ATTRIBUTE, spanId);

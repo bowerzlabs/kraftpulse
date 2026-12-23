@@ -5,6 +5,6 @@ public record RetentionSettings(
         long maxEvents
 ) {
   public RetentionSettings() {
-    this(24L, 50_000L);
+    this(24*7L, 50_000L);
   }
 }

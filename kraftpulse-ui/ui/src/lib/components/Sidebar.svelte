@@ -1,3 +1,4 @@
+
 <script lang="ts">
     import type { ApplicationDetails } from '../api/kraftpulse'
     import AppBrand from './AppBrand.svelte'
@@ -13,27 +14,57 @@
 {#if open}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
-        class="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden"
+        class="fixed inset-0 z-40 bg-overlay backdrop-blur-sm lg:hidden"
         on:click={onClose}
     ></div>
 {/if}
 
-<aside class={`
-    fixed lg:static inset-y-0 left-0 z-50 w-72 lg:w-64
-    border-r border-gray-800/80 bg-[#0E131F] flex flex-col shrink-0
-    transform transition-transform duration-300 ease-in-out
-    ${open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-`}>
-
+<aside
+    class="
+        fixed inset-y-0 left-0 z-50
+        flex h-screen w-72 shrink-0 flex-col
+        overflow-hidden border-r border-border-subtle
+        bg-bg-chrome text-text-main
+        transition-transform duration-300 ease-in-out
+        lg:sticky lg:top-0 lg:h-screen lg:w-64
+        ${open ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+    "
+>
+ 
     <!-- Mobile drawer header -->
-    <div class="lg:hidden p-4 border-b border-gray-800/60 flex items-center justify-between shrink-0">
-        <span class="text-xs font-mono text-emerald-400 uppercase tracking-wider">Navigation Menu</span>
-        <button on:click={onClose} class="text-gray-400 hover:text-white text-sm font-mono">
+    <div class="flex shrink-0 items-center justify-between border-b border-border-subtle px-4 py-3 lg:hidden">
+        <span class="kp-eyebrow">Navigation menu</span>
+
+        <button
+            type="button"
+            on:click={onClose}
+            class="kp-btn"
+            aria-label="Close navigation"
+        >
             ✕ Close
         </button>
     </div>
 
+    <!-- Navigation -->
+    <div class="min-h-0 flex-1 overflow-y-auto overscroll-contain py-3">
+        <SidebarNav onNavigate={onClose} />
+    </div>
 
-    <!-- Navigation links -->
-    <SidebarNav onNavigate={onClose} />
+    <!-- Application footer -->
+    <div class="shrink-0 border-t border-border-subtle bg-bg-chrome px-4 py-3">
+        {#if loading}
+            <div class="text-xs text-text-faint">Loading application...</div>
+        {:else if error}
+            <div class="text-xs text-danger">{error}</div>
+        {:else if application}
+            <div class="truncate text-xs font-medium text-text-main">
+                {application.appName}
+            </div>
+            <div class="mt-1 truncate font-mono text-[10px] text-text-faint">
+                KraftPulse {application.kraftPulseVersion}
+            </div>
+        {:else}
+            <div class="text-xs text-text-faint">KraftPulse</div>
+        {/if}
+    </div>
 </aside>
