@@ -27,6 +27,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-restclient")
+    implementation("org.springframework.boot:spring-boot-starter-validation")
     implementation("com.bowerzlabs.kraftpulse:kraftpulse-springboot-starter:0.1.0-SNAPSHOT")
     implementation("com.bowerzlabs.kraftpulse:kraftpulse-sqlite:0.1.0-SNAPSHOT")
 
@@ -36,33 +37,22 @@ dependencies {
     runtimeOnly("ch.qos.logback:logback-classic")
     runtimeOnly("org.postgresql:postgresql")
 
-    implementation("org.springframework.boot:spring-boot-starter-validation")
     testImplementation("org.springframework.boot:spring-boot-starter-validation-test")
-
     testImplementation("org.springframework.boot:spring-boot-starter-data-jpa-test")
     testImplementation("org.springframework.boot:spring-boot-starter-opentelemetry-test")
     testImplementation("org.springframework.boot:spring-boot-starter-webmvc-test")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-val jteSourceDir = layout.projectDirectory.dir("src/main/jte").asFile.toPath()
-val jteGeneratedJavaDir = layout.buildDirectory.dir("generated-sources/jte").get().asFile.toPath()
-
+// Source dir defaults to src/main/jte; the plugin handles generated output
+// and runs generateJte before compileJava on its own.
 jte {
-    sourceDirectory.set(jteSourceDir)
-    targetDirectory.set(jteGeneratedJavaDir)
-    binaryStaticContent = true
     generate()
+    binaryStaticContent = true
 }
 
-sourceSets {
-    main {
-        java.srcDir(jteGeneratedJavaDir)
-    }
-}
-
-tasks.named("compileJava") {
-    dependsOn(tasks.named("generateJte"))
+tasks.named<org.springframework.boot.gradle.tasks.run.BootRun>("bootRun") {
+    workingDir = projectDir
 }
 
 tasks.withType<Test> {

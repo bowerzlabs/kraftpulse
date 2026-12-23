@@ -1,0 +1,47 @@
+server:
+  port: 8090
+
+spring:
+  application:
+    name: springboot-jpa-demo
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+#gg:
+#  jte:
+#    development-mode: true
+#    template-location: src/main/jte
+#    template-suffix: .jte
+
+gg:
+  jte:
+    development-mode: true
+    template-location: springboot-jpa-demo/src/main/jte
+    template-suffix: .jte
+
+management:
+  tracing:
+    sampling:
+      probability: 1.0
+
+#logging:
+#  level:
+#    gg.jte: TRACE
+#    org.springframework.web.servlet.view: TRACE
+#    org.springframework.web.servlet.DispatcherServlet: TRACE
+
+demo:
+  outbound:
+    url: https://jsonplaceholder.typicode.com/todos/1
+
+kraftpulse:
+  enabled: true
+  dashboard-path: /kraft/pulse
+  slow-query-threshold-ms: 100
+  storage:
+    type: sqlite
+    file-path: ./springboot-jpa-demo-data.
+  outbound:
+    enabled: true

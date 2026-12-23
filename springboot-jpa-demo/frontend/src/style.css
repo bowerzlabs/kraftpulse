@@ -1,5 +1,83 @@
 @import "tailwindcss";
 
-@source "../../src/main/kte/**/*.kte";
+@source "../../src/main/jte/**/*.jte";
 @source "../../src/main/java/**/*.java";
 @source "../../src/main/kotlin/**/*.kt";
+
+@theme {
+    --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+    --font-display: "Schibsted Grotesk", ui-sans-serif, system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+    --color-paper: #f3f5f8;
+    --color-panel: #ffffff;
+    --color-ink: #14213d;
+    --color-ink-soft: #55607d;
+    --color-line: #d8dde8;
+    --color-marker: #ffd84d;
+    --color-done: #1f7a5c;
+    --color-progress: #2f5da8;
+    --color-high: #c9791f;
+    --color-urgent: #c43d33;
+    --color-low: #8a94ab;
+}
+
+@layer base {
+    ::selection {
+        background: var(--color-marker);
+        color: var(--color-ink);
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--color-ink);
+        outline-offset: 2px;
+    }
+
+    html {
+        scroll-behavior: smooth;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        html {
+            scroll-behavior: auto;
+        }
+    }
+
+    summary::-webkit-details-marker {
+        display: none;
+    }
+}
+
+@layer components {
+    .btn {
+        @apply inline-flex cursor-pointer items-center justify-center gap-2 rounded-md border px-3.5 py-2 text-sm font-medium transition-colors motion-reduce:transition-none;
+    }
+
+    .btn-primary {
+        @apply border-ink bg-ink text-paper hover:bg-ink/90;
+    }
+
+    .btn-quiet {
+        @apply border-line bg-panel text-ink hover:border-ink/40;
+    }
+
+    .btn-danger {
+        @apply border-line bg-panel text-urgent hover:border-urgent;
+    }
+
+    .field-label {
+        @apply mb-1 block text-sm font-medium text-ink;
+    }
+
+    .field-input {
+        @apply block w-full rounded-md border border-line bg-panel px-3 py-2 text-[15px] text-ink placeholder:text-ink-soft/70;
+    }
+
+    .field-input[aria-invalid="true"] {
+        @apply border-urgent;
+    }
+
+    .panel {
+        @apply rounded-lg border border-line bg-panel;
+    }
+}
